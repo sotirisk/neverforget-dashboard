@@ -1497,26 +1497,41 @@ No other text, no markdown, no explanations.
             }
 
             const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
-            // Gemini may wrap in markdown fences; strip if present
+            // Gemini may wrap in markdown fences; strip safely with fallback.
+            // Strip ```json ... ``` first, then ``` ... ``` if present.
+            // If JSON.parse fails, fall back to using raw text as coaching_tip.
             let text = rawText.trim();
+            // Strip ```json ... ```
             if (text.startsWith('```')) {
                 const lines = text.split('\n');
+                // Remove first and last lines (the fence markers)
                 text = lines.slice(1, -1).join('\n').trim();
             }
-            if (text.startsWith('```json')) {
+            // Strip ``` ... ``` if no json label
+            if (text.startsWith('```') && !text.startsWith('```json')) {
                 const lines = text.split('\n');
                 text = lines.slice(1, -1).join('\n').trim();
             }
-            const result = JSON.parse(text);
+            let result;
+            try {
+                result = JSON.parse(text);
+            } catch (e) {
+                // Fallback: use raw text as coaching_tip, focus_area from category
+                result = {
+                    coaching_tip: rawText.length > 0 ? rawText.substring(0, 200) : 'Keep reviewing this card frequently.',
+                    focus_area: card.category || 'General Knowledge'
+                };
+            }
 
-            // Persist coaching metadata to Supabase — new columns only,
+                        // Persist coaching metadata to Supabase — new columns only,
             // never touching interval, last_reviewed_at, correct_count, incorrect_count.
+            // Use Number(card.coaching) || 0 for safe increment (handles null/undefined).
             if (typeof supabaseClient !== 'undefined' && supabaseClient) {
                 await supabaseClient.from('flashcards')
                     .update({
                         coaching_tip: result.coaching_tip,
                         focus_area: result.focus_area || card.category || 'General Knowledge',
-                        coaching: (card.coaching || 0) + 1
+                        coaching: (Number(card.coaching) || 0) + 1
                     })
                     .eq('id', card.id);
             }
@@ -1567,6 +1582,36 @@ No other text, no markdown, no explanations.
     }
 
     // Edits the question/answer/category/visibility of the card being reviewed.
+function openAICoachPanel(card) {
+    // Bring-Your-Own-Key: prefer localStorage, fall back to settings input
+    let apiKey = localStorage.getItem('GEMINI_API_KEY');
+    if (!apiKey) {
+function addAICoachTrigger() {
+    const controls = document.getElementById('activeReviewControls');
+    if (!controls || document.getElementById('aiCoachTriggerBtn')) return;
+
+    const btn = document.createElement('button');
+    btn.id = 'aiCoachTriggerBtn';
+    btn.className = 'btn';
+    btn.style.marginLeft = '8px';
+    btn.innerText = 'AI Coach';
+    btn.title = 'Open interactive AI coaching panel';
+    btn.onclick = () => {
+        if (dueQueue.length > 0 && currentIndex < dueQueue.length) {
+            const card = dueQueue[currentIndex];
+            openAICoachPanel(card);
+        }
+    };
+    controls.appendChild(btn);
+}
+        const keyInput = document.getElementById('apiKeyInput');
+        if (keyInput) apiKey = keyInput.value.trim();
+    }
+    if (!apiKey) {
+        alert('Please set your Gemini API key in Settings first.');
+        return;
+    }
+}
     // Deliberately does NOT touch interval, interval_hours or last_reviewed_at, so
     // fixing a typo or re-categorising a card cannot disturb its review schedule.
     async function saveCardEdits() {
